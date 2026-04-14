@@ -1,0 +1,7 @@
+streamlit
+pyserial
+pandas
+fastapi
+uvicorn
+pydantic
+python-dotenv
