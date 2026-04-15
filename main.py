@@ -337,12 +337,12 @@ def main():
     if not ecu_talks(results):
         print(
             "\nAdapter is responding, but ECU is not replying yet.\n"
-            "Try engine running, no other device connected, and retry.\n"
+            "Try engine running, no other device connected and retry.\n"
         )
 
     gear_tracker = GearTracker()
 
-    filename = f"obd_log_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+    filename = f"sample_drive:----{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
 
     with open(filename, "w", newline="") as f:
         writer = csv.writer(f)

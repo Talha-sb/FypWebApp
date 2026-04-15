@@ -5,3 +5,7 @@ fastapi
 uvicorn
 pydantic
 python-dotenv
+flask
+flask-cors
+requests
+streamlit-autorefresh

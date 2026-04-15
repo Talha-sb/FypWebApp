@@ -1,6 +1,8 @@
 from pathlib import Path
 
+import pandas as pd
 import streamlit as st
+from streamlit_autorefresh import st_autorefresh
 
 from collector import (
     connect_obd,
@@ -16,12 +18,60 @@ from feedback import build_drive_feedback
 
 
 BASE_DIR = Path(__file__).resolve().parent
-SAMPLE_LOGS_DIR = BASE_DIR / "sample_logs"
-SAMPLE_LOGS_DIR.mkdir(exist_ok=True)
+DRIVE_LOGS_DIR = BASE_DIR / "drive_logs"
+DRIVE_LOGS_DIR.mkdir(exist_ok=True)
+
+
+
+def load_all_performance_data():
+    all_files = list(DRIVE_LOGS_DIR.glob("*.csv")) + list(DRIVE_LOGS_DIR.glob("*.csv"))
+
+    rows = []
+
+    for csv_file in sorted(all_files):
+        try:
+            summary_data = run_analysis_pipeline(csv_file)
+            score_result = summary_data["score_result"]
+
+            rows.append({
+                "file_name": csv_file.name,
+                "source": "drive_logs" if csv_file.parent.name == "drive_logs" else "sample_logs",
+                "average_shift_rpm": score_result["average_shift_rpm"],
+                "overall_score": score_result["score"],
+                "fuel_efficiency_rate": score_result["score"],
+                "total_shifts": score_result["total_shifts"],
+                "upshifts": score_result["upshifts"],
+                "downshifts": score_result["downshifts"],
+                "ideal_shifts": score_result["ideal"],
+                "early_shifts": score_result["early"],
+                "late_shifts": score_result["late"],
+            })
+        except Exception as e:
+            print(f"[PERFORMANCE VIEW] Failed to analyse {csv_file.name}: {e}")
+
+    if not rows:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(rows)
+
+    # Try to derive timestamp from filename like obd_log_YYYYMMDD_HHMMSS.csv
+    def extract_datetime(name):
+        try:
+            base = name.replace("obd_log_", "").replace(".csv", "")
+            return pd.to_datetime(base, format="%Y%m%d_%H%M%S")
+        except Exception:
+            return pd.NaT
+
+    df["drive_datetime"] = df["file_name"].apply(extract_datetime)
+    df = df.sort_values(by=["drive_datetime", "file_name"], na_position="last").reset_index(drop=True)
+
+    return df
+
+
 
 
 st.set_page_config(
-    page_title="Drive Sustainability App",
+    page_title="Manual Mind",
     page_icon="🚗",
     layout="wide",
 )
@@ -189,6 +239,8 @@ def init_state():
         "summary_data": None,
         "last_log_file": None,
         "selected_page": "Home",
+        "shift_event_feed": [],
+        "last_seen_shift_ts": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -218,7 +270,7 @@ def run_analysis_pipeline(csv_file):
 def render_home():
     st.markdown('<div class="page-title">Drive Sustainability App</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-subtitle">Monitor OBD connection, log drives, and review gear-shift and sustainability feedback.</div>',
+        '<div class="page-subtitle">Monitor OBD connection, log drives and review gear-shift and sustainability feedback</div>',
         unsafe_allow_html=True,
     )
 
@@ -232,7 +284,7 @@ def render_home():
                 <div class="hero-title">Connect to Your Vehicle</div>
                 <div class="hero-text">
                     Use your laptop and OBD adapter to connect to the vehicle, begin a live drive,
-                    and capture RPM, speed, gear changes, and shift events in real time.
+                    and capture RPM, speed, gear changes and shift events in real time
                 </div>
             </div>
             """,
@@ -245,11 +297,11 @@ def render_home():
         st.markdown(
             """
             <div class="hero-card">
-                <div class="status-pill">Examiner / Demo Mode</div>
+                <div class="status-pill">Demo Mode</div>
                 <div class="hero-title">Run a Demo Drive</div>
                 <div class="hero-text">
-                    Load one of your saved CSV logs and view the same journey summary, shift analysis,
-                    and sustainability feedback without needing the real OBD device connected.
+                    Load one of your saved CSV logs and view the same journey summary, shift analysis
+                    and sustainability feedback without needing the real OBD device connected
                 </div>
             </div>
             """,
@@ -262,7 +314,7 @@ def render_home():
 def render_connect_obd():
     st.markdown('<div class="page-title">Connect to Vehicle</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-subtitle">Connect your laptop to the OBD device and confirm communication before starting a drive.</div>',
+        '<div class="page-subtitle">Connect your laptop to the OBD device and confirm communication before starting a drive</div>',
         unsafe_allow_html=True,
     )
 
@@ -297,18 +349,67 @@ def render_connect_obd():
 def render_new_drive():
     st.markdown('<div class="page-title">New Drive</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-subtitle">Start live logging, monitor vehicle data, and end the drive to generate a summary.</div>',
+        '<div class="page-subtitle">Start live logging, monitor vehicle data and end the drive to generate a summary</div>',
         unsafe_allow_html=True,
     )
 
     connection = get_connection_status()
     drive_status = get_drive_status()
 
+    # Auto-refresh while logging so the page updates live
+    if drive_status["is_logging"]:
+        st_autorefresh(interval=1000, key="drive_live_refresh")
+
+    latest = drive_status["latest_sample"]
+
+    # Detect new shift events and add them to the visible feed
+    if latest and latest.get("timestamp") and latest.get("shift_event_gear") is not None:
+        latest_ts = latest.get("timestamp")
+        new_gear = latest.get("shift_event_gear")
+        current_gear = latest.get("gear")
+
+        if latest_ts != st.session_state.last_seen_shift_ts:
+            direction = "Shift Detected"
+
+            try:
+                if current_gear is not None and new_gear is not None:
+                    if int(float(new_gear)) > int(float(current_gear)) - 1:
+                        direction = "Shifted Up"
+                    else:
+                        direction = "Shifted Down"
+            except Exception:
+                direction = "Shift Detected"
+
+            # Better direction detection using feed history if available
+            if st.session_state.shift_event_feed:
+                last_known_gear = st.session_state.shift_event_feed[0].get("to_gear")
+                try:
+                    if last_known_gear is not None and new_gear is not None:
+                        if int(float(new_gear)) > int(float(last_known_gear)):
+                            direction = "Shifted Up"
+                        elif int(float(new_gear)) < int(float(last_known_gear)):
+                            direction = "Shifted Down"
+                except Exception:
+                    pass
+
+            event_entry = {
+                "timestamp": latest_ts,
+                "label": direction,
+                "to_gear": new_gear,
+                "rpm": latest.get("rpm"),
+                "speed_kmh": latest.get("speed_kmh"),
+            }
+
+            st.session_state.shift_event_feed.insert(0, event_entry)
+            st.session_state.shift_event_feed = st.session_state.shift_event_feed[:12]
+            st.session_state.last_seen_shift_ts = latest_ts
+
     top1, top2 = st.columns(2)
     with top1:
         st.markdown('<div class="summary-card">', unsafe_allow_html=True)
         st.write(f"**OBD Status:** {'Connected' if connection['connected'] else 'Not connected'}")
         st.markdown("</div>", unsafe_allow_html=True)
+
     with top2:
         st.markdown('<div class="summary-card">', unsafe_allow_html=True)
         st.write(f"**Drive Logging:** {'Running' if drive_status['is_logging'] else 'Stopped'}")
@@ -320,6 +421,8 @@ def render_new_drive():
         if st.button("BEGIN DRIVE", use_container_width=True):
             result = start_drive_logging()
             if result["started"]:
+                st.session_state.shift_event_feed = []
+                st.session_state.last_seen_shift_ts = None
                 st.success(result["message"])
             else:
                 st.warning(result["message"])
@@ -340,7 +443,6 @@ def render_new_drive():
             st.rerun()
 
     st.subheader("Latest Live Sample")
-    latest = drive_status["latest_sample"]
 
     if latest and latest.get("timestamp") is not None:
         m1, m2, m3, m4 = st.columns(4)
@@ -349,8 +451,168 @@ def render_new_drive():
         m3.metric("Gear", latest.get("gear"))
         m4.metric("Shift Event", latest.get("shift_event_gear"))
     else:
-        st.info("No live sample available yet.")
+        st.info("No live sample available yet")
 
+def render_about():
+    st.markdown('<div class="page-title">About This Application</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="page-subtitle">Introduction, purpose, significance and user instructions for the Drive Sustainability App</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("## Introduction")
+    st.write(
+        "The Drive Sustainability App is a vehicle-driving analysis system designed to monitor "
+        "gear shifting behaviour, clutch-related driving smoothness and overall driving efficiency. "
+        "It uses live OBD data from the vehicle, together with post-drive analysis to generate "
+        "feedback about how a journey was completed"
+    )
+
+    st.markdown("## Purpose")
+    st.write(
+        "The purpose of this application is to help drivers better understand how their gear "
+        "changes and driving style affect vehicle efficiency, drivetrain stress and long-term "
+        "sustainability. By analysing RPM, speed, gear transitions and shift timing, the system "
+        "provides practical feedback that can encourage smoother and more efficient driving habits"
+    )
+
+    st.markdown("## What the Application Does")
+    st.write(
+        "This application can connect to a vehicle through an OBD device, collect live RPM and "
+        "speed data, estimate gear changes, detect upshifts and downshifts and analyse how those "
+        "shifts compare to recommended RPM ranges. It then generates a journey summary showing "
+        "metrics such as shift smoothness, fuel efficiency rate and ratings for clutch control and "
+        "driving smoothness"
+    )
+
+    st.markdown("## Significance")
+    st.write(
+        "This project is significant because driving style has a direct effect on fuel usage, "
+        "component wear and the general health of the vehicle. Poor shift timing and inconsistent "
+        "clutch control can increase wear on the clutch, gearbox and engine, while smoother and "
+        "more efficient driving can improve fuel economy and reduce long-term maintenance demands. "
+        "The application therefore supports both driver improvement and wider vehicle sustainability."
+    )
+
+    st.markdown("## Instruction Manual")
+
+    st.markdown("### 1. Connect the OBD Device")
+    st.write(
+        "Plug the OBD adapter into the vehicle and ensure the ignition is on. Open the application "
+        "and navigate to the **Connect OBD** page. Press **Connect OBD** and wait for the connection "
+        "status to confirm that the adapter has connected successfully."
+    )
+
+    st.markdown("### 2. Start a Live Drive")
+    st.write(
+        "Go to the **New Drive** page. Once the vehicle is connected, press **BEGIN DRIVE** to start "
+        "live data logging. The application will begin capturing RPM, speed and gear-shift data."
+    )
+
+    st.markdown("### 3. End the Drive")
+    st.write(
+        "At the end of the journey, press **END DRIVE**. The application will stop logging, save the "
+        "journey data, analyse the drive and generate a summary page automatically."
+    )
+
+    st.markdown("### 4. Review the Drive Summary")
+    st.write(
+        "The **Drive Summary** page presents key results from the journey, including average shift RPM, "
+        "overall score, fuel efficiency rate, clutch control rating and a shift-by-shift analysis. "
+        "This page also highlights improvement areas and what was done well during the drive"
+    )
+
+    st.markdown("### 5. Use Demo Mode")
+    st.write(
+        "If no live OBD device is connected, the **Demo Mode** page can be used to analyse saved CSV "
+        "journey logs. This is useful for demonstrations, testing and examiner access without needing "
+        "a live vehicle connection"
+    )
+
+    st.markdown("### 6. Use Performance View")
+    st.write(
+        "The **Performance View** page provides graphical comparisons across all saved logs. It allows "
+        "the user to view trends in fuel efficiency, shift quality, average shift RPM and other "
+        "journey statistics over time"
+    )
+
+    st.markdown("## Intended Outcome")
+    st.write(
+        "The overall aim of the application is to help drivers develop smoother, more sustainable and "
+        "more mechanically sympathetic driving behaviour through clear visual feedback and post-drive analysis"
+    )
+
+
+def render_demo_mode():
+    st.markdown('<div class="page-title">Demo Mode</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="page-subtitle">Load a saved drive log and generate the same summary and feedback without using the live OBD connection</div>',
+        unsafe_allow_html=True,
+    )
+
+    sample_files = sorted(DRIVE_LOGS_DIR.glob("*.csv"))
+    options = [f.name for f in sample_files]
+
+    if not options:
+        st.info("No demo CSV files found in sample_logs/.")
+        return
+
+    selected = st.selectbox("Select a sample drive log", options)
+
+    if st.button("Run Demo Analysis", use_container_width=True):
+        csv_path = DRIVE_LOGS_DIR / selected
+        st.session_state.summary_data = run_analysis_pipeline(csv_path)
+        st.session_state.last_log_file = str(csv_path)
+        st.session_state.selected_page = "Drive Summary"
+        st.success(f"Demo analysis completed for {selected}")
+        st.rerun()
+
+
+def render_performance_view():
+    st.markdown('<div class="page-title">Performance View</div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="page-subtitle">Visual performance trends across all saved drive logs and demo logs.</div>',
+        unsafe_allow_html=True,
+    )
+
+    df = load_all_performance_data()
+
+    if df.empty:
+        st.info("No CSV logs found in drive_logs/ or sample_logs/.")
+        return
+
+    top = st.columns(4)
+    top[0].metric("Total Logs", len(df))
+    top[1].metric("Avg Overall Score", round(df["overall_score"].mean(), 1))
+    top[2].metric("Avg Shift RPM", round(df["average_shift_rpm"].mean(), 1))
+    top[3].metric("Avg Fuel Efficiency", f"{round(df['fuel_efficiency_rate'].mean(), 1)}%")
+
+    st.subheader("Performance Table")
+    st.dataframe(df, use_container_width=True)
+
+    st.subheader("Overall Score Trend")
+    score_chart = df.set_index("file_name")[["overall_score"]]
+    st.line_chart(score_chart, use_container_width=True)
+
+    st.subheader("Fuel Efficiency Trend")
+    fuel_chart = df.set_index("file_name")[["fuel_efficiency_rate"]]
+    st.line_chart(fuel_chart, use_container_width=True)
+
+    st.subheader("Average Shift RPM Trend")
+    rpm_chart = df.set_index("file_name")[["average_shift_rpm"]]
+    st.line_chart(rpm_chart, use_container_width=True)
+
+    st.subheader("Shift Type Breakdown")
+    shift_type_chart = df.set_index("file_name")[["upshifts", "downshifts"]]
+    st.bar_chart(shift_type_chart, use_container_width=True)
+
+    st.subheader("Shift Quality Breakdown")
+    quality_chart = df.set_index("file_name")[["ideal_shifts", "early_shifts", "late_shifts"]]
+    st.bar_chart(quality_chart, use_container_width=True)
+
+    st.subheader("Total Shifts Per Log")
+    total_shift_chart = df.set_index("file_name")[["total_shifts"]]
+    st.bar_chart(total_shift_chart, use_container_width=True)
 
 def render_drive_summary():
     st.markdown('<div class="page-title">Drive Summary</div>', unsafe_allow_html=True)
@@ -358,7 +620,7 @@ def render_drive_summary():
     summary_data = st.session_state.get("summary_data")
 
     if not summary_data:
-        st.info("No drive summary available yet.")
+        st.info("No drive summary available yet")
         return
 
     score_result = summary_data["score_result"]
@@ -409,53 +671,11 @@ def render_drive_summary():
         )
         st.divider()
 
-
-def render_history():
-    st.markdown('<div class="page-title">History</div>', unsafe_allow_html=True)
-    st.write("Drive history storage can be added next.")
-
-    if st.session_state.get("last_log_file"):
-        st.write(f"Latest analysed log: `{st.session_state.last_log_file}`")
-
-
-def render_about():
-    st.markdown('<div class="page-title">About</div>', unsafe_allow_html=True)
-    st.write(
-        "This project analyses clutch control, gear shifting behaviour, and vehicle "
-        "sustainability using live OBD data and post-drive feedback."
-    )
-
-
-def render_demo_mode():
-    st.markdown('<div class="page-title">Demo Mode</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="page-subtitle">Load a saved drive log and generate the same summary and feedback without using the live OBD connection.</div>',
-        unsafe_allow_html=True,
-    )
-
-    sample_files = sorted(SAMPLE_LOGS_DIR.glob("*.csv"))
-    options = [f.name for f in sample_files]
-
-    if not options:
-        st.info("No demo CSV files found in sample_logs/.")
-        return
-
-    selected = st.selectbox("Select a sample drive log", options)
-
-    if st.button("Run Demo Analysis", use_container_width=True):
-        csv_path = SAMPLE_LOGS_DIR / selected
-        st.session_state.summary_data = run_analysis_pipeline(csv_path)
-        st.session_state.last_log_file = str(csv_path)
-        st.session_state.selected_page = "Drive Summary"
-        st.success(f"Demo analysis completed for {selected}")
-        st.rerun()
-
-
 def main():
     init_state()
     inject_css()
 
-    pages = ["Home", "Connect OBD", "New Drive", "Drive Summary", "History", "About", "Demo Mode"]
+    pages = ["Home", "Connect OBD", "New Drive", "Drive Summary", "Performance View", "About", "History/Demo Mode"]
 
     page = st.sidebar.radio(
         "Navigation",
@@ -473,12 +693,14 @@ def main():
         render_new_drive()
     elif page == "Drive Summary":
         render_drive_summary()
-    elif page == "History":
-        render_history()
+    # elif page == "History":
+    #     render_history()
     elif page == "About":
         render_about()
-    elif page == "Demo Mode":
+    elif page == "History/Demo Mode":
         render_demo_mode()
+    elif page == "Performance View":
+        render_performance_view()
 
 
 if __name__ == "__main__":

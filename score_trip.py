@@ -70,19 +70,19 @@ def sustainability_feedback(results):
         return (
             "Very sustainable driving pattern. Shift timing is generally close to the "
             "recommended bands, which can help reduce unnecessary engine strain, improve "
-            "fuel economy, and lower wear on clutch and transmission components."
+            "fuel economy and lower wear on clutch and transmission components."
         )
 
     if score >= 65:
         return (
             "Moderately sustainable driving pattern. Some shifts are well timed, but others "
             "could be improved. Better shift timing can help reduce clutch wear, improve "
-            "gearbox smoothness, and support better fuel efficiency."
+            "gearbox smoothness and support better fuel efficiency."
         )
 
     return (
         "Less sustainable driving pattern. Frequent early or late shifts may increase wear "
-        "on drivetrain components, reduce fuel efficiency, and place the engine outside its "
+        "on drivetrain components, reduce fuel efficiency and place the engine outside its "
         "most efficient operating range more often."
     )
 
