@@ -11,11 +11,11 @@ SHIFT_BANDS = {
     (5, 6): (1750, 1950),
 
     # Downshifts
-    (6, 5): (1600, 2200),
-    (5, 4): (1650, 2300),
-    (4, 3): (1700, 2400),
-    (3, 2): (1700, 2400),
-    (2, 1): (1500, 2200),
+    (6, 5): (1400, 1800),
+    (5, 4): (1350, 1700),
+    (4, 3): (1200, 1500),
+    (3, 2): (1100, 1350),
+    (2, 1): (900, 1200),
 }
 
 
@@ -64,7 +64,7 @@ def analyse_drive(input_file, output_file=None):
     shifts = []
 
     for i, row in enumerate(rows):
-        event_ts = row["timestamp"]
+        event_ts = row.get("timestamp", "")
         to_gear = parse_int(row["shift_event_gear"])
 
         if to_gear is None:
@@ -83,7 +83,7 @@ def analyse_drive(input_file, output_file=None):
         prev_row = get_previous_row(rows, i)
 
         if prev_row is not None:
-            actual_shift_ts = prev_row["timestamp"]
+            actual_shift_ts = prev_row.get("timestamp", "")
             shift_rpm = parse_float(prev_row["rpm"])
             shift_speed = parse_float(prev_row["speed_kmh"])
         else:

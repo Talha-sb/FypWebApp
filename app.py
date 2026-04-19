@@ -24,7 +24,7 @@ DRIVE_LOGS_DIR.mkdir(exist_ok=True)
 
 
 def load_all_performance_data():
-    all_files = list(DRIVE_LOGS_DIR.glob("*.csv")) + list(DRIVE_LOGS_DIR.glob("*.csv"))
+    all_files = list(DRIVE_LOGS_DIR.glob("*.csv"))
 
     rows = []
 
@@ -283,7 +283,7 @@ def render_home():
                 <div class="status-pill">Live Vehicle Mode</div>
                 <div class="hero-title">Connect to Your Vehicle</div>
                 <div class="hero-text">
-                    Use your laptop and OBD adapter to connect to the vehicle, begin a live drive,
+                    Use your device and OBD adapter to connect to the vehicle, begin a live drive,
                     and capture RPM, speed, gear changes and shift events in real time
                 </div>
             </div>
@@ -308,13 +308,13 @@ def render_home():
             unsafe_allow_html=True,
         )
         if st.button("Go to Demo Mode", use_container_width=True, key="home_demo_mode"):
-            go_to("Demo Mode")
+            go_to("History/Demo Mode")
 
 
 def render_connect_obd():
     st.markdown('<div class="page-title">Connect to Vehicle</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="page-subtitle">Connect your laptop to the OBD device and confirm communication before starting a drive</div>',
+        '<div class="page-subtitle">Connect your device to the OBD adapter and confirm communication before starting a drive</div>',
         unsafe_allow_html=True,
     )
 
@@ -519,13 +519,13 @@ def render_about():
     st.write(
         "The **Drive Summary** page presents key results from the journey, including average shift RPM, "
         "overall score, fuel efficiency rate, clutch control rating and a shift-by-shift analysis. "
-        "This page also highlights improvement areas and what was done well during the drive"
+        "This page also highlights improvement areas and what was done well during the drive."
     )
 
     st.markdown("### 5. Use Demo Mode")
     st.write(
         "If no live OBD device is connected, the **Demo Mode** page can be used to analyse saved CSV "
-        "journey logs. This is useful for demonstrations, testing and examiner access without needing "
+        "journey logs. This is useful for demonstrations and testing purposes without needing "
         "a live vehicle connection"
     )
 
