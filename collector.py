@@ -10,27 +10,46 @@ import serial
 from gear_tracker import GearTracker, estimate_gear_candidate
 
 
+# The serial port path for the OBD adapter.
 PORT = "/dev/cu.VEEPEAK"
+
+# Baud rates to try when connecting to the adapter.
 BAUDRATES = [38400, 9600, 115200, 57600]
 
+# Base folder for this file.
 BASE_DIR = Path(__file__).resolve().parent
+
+# Folder where drive logs will be saved.
 DRIVE_LOGS_DIR = BASE_DIR / "drive_logs"
 DRIVE_LOGS_DIR.mkdir(exist_ok=True)
 
 
-# -----------------------------
-# Internal runtime state
-# -----------------------------
+
+# The live serial connection object.
 _ser = None
+
+# The baud rate that successfully connected.
 _connected_baudrate = None
+
+# Message shown to the app about the connection state.
 _connection_message = "Not connected"
 
+# Background thread used for live logging.
 _logging_thread = None
+
+# Event used to stop the logging loop safely.
 _stop_logging_event = threading.Event()
+
+# Full path of the current log file being written.
 _current_log_file = None
+
+# True when a drive is currently being logged.
 _is_logging = False
 
+# Lock so the latest sample can be read safely while logging runs in another thread.
 _status_lock = threading.Lock()
+
+# Stores the most recent live sample.
 _latest_sample = {
     "timestamp": None,
     "rpm": None,
@@ -38,13 +57,16 @@ _latest_sample = {
     "gear": None,
     "shift_event_gear": None,
 }
+
+# Small buffer of recent samples for live display or future use.
 _latest_samples_buffer = []
+
+# Maximum number of recent samples to keep in memory.
 MAX_BUFFER_SIZE = 50
 
 
-# -----------------------------
-# Serial / adapter helpers
-# -----------------------------
+
+# Open the serial adapter at a specific baud rate.
 def open_adapter(baudrate: int):
     print(f"[OBD] Opening adapter on {PORT} at {baudrate} baud...")
     ser = serial.Serial(
@@ -57,23 +79,29 @@ def open_adapter(baudrate: int):
         xonxoff=False,
         exclusive=False,
     )
+    # Give the adapter a short moment to wake up after opening.
     time.sleep(3)
     print(f"[OBD] Serial port opened at {baudrate} baud")
     return ser
 
+
+# Send a command to the OBD adapter and wait for a response.
 def send_command(ser, cmd: str, delay: float = 0.4) -> str:
     print(f"[OBD] -> {cmd}")
 
+    # Clear old buffered data before sending the next command.
     try:
         ser.reset_input_buffer()
         ser.reset_output_buffer()
     except Exception:
         pass
 
+    # Send the command followed by carriage return, like an ELM327 expects
     ser.write((cmd + "\r").encode("ascii"))
     ser.flush()
     time.sleep(delay)
 
+    # Read response bytes until timeout or prompt character is seen.
     data = b""
     end_time = time.time() + 2
 
@@ -90,6 +118,7 @@ def send_command(ser, cmd: str, delay: float = 0.4) -> str:
     return decoded
 
 
+# Clean up an adapter response by removing spaces, line breaks and prompt symbols
 def clean_response(response: str) -> str:
     return (
         response.replace(" ", "")
@@ -100,6 +129,7 @@ def clean_response(response: str) -> str:
     )
 
 
+# Run the standard adapter initialisation sequence.
 def try_initialise(ser):
     print("[OBD] Initialising adapter...")
     commands = [
@@ -121,6 +151,7 @@ def try_initialise(ser):
     return results
 
 
+# Check whether the adapter gave any response at all.
 def adapter_talks(results) -> bool:
     for _, resp in results:
         if clean_response(resp):
@@ -128,6 +159,7 @@ def adapter_talks(results) -> bool:
     return False
 
 
+# Check whether the ECU replied to PID 0100
 def ecu_talks(results) -> bool:
     for cmd, resp in results:
         if cmd == "0100" and "41" in clean_response(resp):
@@ -135,6 +167,7 @@ def ecu_talks(results) -> bool:
     return False
 
 
+# Parse engine RPM from a 010C response.
 def parse_rpm(response: str):
     cleaned = clean_response(response)
     idx = cleaned.find("410C")
@@ -149,6 +182,7 @@ def parse_rpm(response: str):
         return None
 
 
+# Parse vehicle speed from a 010D response.
 def parse_speed(response: str):
     cleaned = clean_response(response)
     idx = cleaned.find("410D")
@@ -162,14 +196,15 @@ def parse_speed(response: str):
         return None
 
 
-# -----------------------------
-# Public connection functions
-# -----------------------------
+
+
+# Try to connect to the OBD adapter by testing different baud rates.
 def connect_obd():
     global _ser, _connected_baudrate, _connection_message
 
     print("[OBD] Connect request received")
 
+    # If already connected, just return the existing connection info
     if _ser is not None and _ser.is_open:
         print(f"[OBD] Already connected at {_connected_baudrate} baud")
         return {
@@ -180,17 +215,20 @@ def connect_obd():
 
     last_error = None
 
+    # Try each possible baud rate until one works.
     for baudrate in BAUDRATES:
         try:
             print(f"[OBD] Trying baudrate {baudrate}...")
             ser = open_adapter(baudrate)
             results = try_initialise(ser)
 
+            # If the adapter responded, keep this serial connection.
             if adapter_talks(results):
                 print(f"[OBD] Adapter responded at {baudrate} baud")
                 _ser = ser
                 _connected_baudrate = baudrate
 
+                # Check whether the ECU also responded.
                 if ecu_talks(results):
                     _connection_message = f"OBD Connected at {baudrate} baud"
                     print("[OBD] ECU replied successfully")
@@ -206,6 +244,7 @@ def connect_obd():
                     "message": _connection_message,
                 }
 
+            # If not useful, close that serial connection and try the next baud rate.
             print(f"[OBD] No valid adapter response at {baudrate}, closing port")
             ser.close()
 
@@ -213,6 +252,7 @@ def connect_obd():
             last_error = e
             print(f"[OBD] Baudrate {baudrate} failed: {e}")
 
+    # If all baud rates fail, clear connection state.
     _ser = None
     _connected_baudrate = None
     _connection_message = f"Connection failed: {last_error}" if last_error else "Connection failed"
@@ -225,11 +265,14 @@ def connect_obd():
         "message": _connection_message,
     }
 
+
+# Disconnect the adapter and stop any active drive logging
 def disconnect_obd():
     global _ser, _connected_baudrate, _connection_message
 
     print("[OBD] Disconnect request received")
 
+    # Stop logging first so the logging thread is not using the serial port.
     stop_drive_logging()
 
     try:
@@ -248,6 +291,7 @@ def disconnect_obd():
     return {"connected": False, "message": _connection_message}
 
 
+# Return the current connection status for the Streamlit app.
 def get_connection_status():
     connected = _ser is not None and _ser.is_open
     return {
@@ -257,9 +301,9 @@ def get_connection_status():
     }
 
 
-# -----------------------------
-# Live drive logging
-# -----------------------------
+
+
+# Save the latest sample into shared state and recent buffer.
 def _append_latest_sample(sample: dict):
     global _latest_sample, _latest_samples_buffer
 
@@ -270,9 +314,12 @@ def _append_latest_sample(sample: dict):
             _latest_samples_buffer.pop(0)
 
 
+# Background loop that continuously reads RPM and speed,
+# detects gear state and writes rows to the CSV file.
 def _logging_loop(filename: str):
     global _is_logging, _current_log_file
 
+    # New gear tracker instance for this drive.
     gear_tracker = GearTracker()
 
     _current_log_file = filename
@@ -282,19 +329,24 @@ def _logging_loop(filename: str):
         writer = csv.writer(f)
         writer.writerow(["timestamp", "rpm", "speed_kmh", "gear", "shift_event_gear"])
 
+        # Keep logging until a stop request is sent.
         while not _stop_logging_event.is_set():
             ts = datetime.now().isoformat(timespec="seconds")
 
             try:
+                # Ask the adapter for RPM and speed.
                 rpm_resp = send_command(_ser, "010C", 0.15)
                 speed_resp = send_command(_ser, "010D", 0.15)
 
+                # Parse the raw replies.
                 rpm = parse_rpm(rpm_resp)
                 speed = parse_speed(speed_resp)
 
+                # Estimate current gear and detect any shift event
                 gear_candidate = estimate_gear_candidate(rpm, speed)
                 gear, shift_event_gear = gear_tracker.update(rpm, speed, gear_candidate)
 
+                # Build one sample row.
                 sample = {
                     "timestamp": ts,
                     "rpm": rpm,
@@ -303,17 +355,21 @@ def _logging_loop(filename: str):
                     "shift_event_gear": shift_event_gear,
                 }
 
+                # Update latest live state.
                 _append_latest_sample(sample)
 
+                # Print live values to the terminal for debugging.
                 print(
                     f"{ts} | RPM: {rpm} | Speed: {speed} km/h | "
                     f"Gear: {gear} | ShiftEvent: {shift_event_gear}"
                 )
 
+                # Write the sample into the CSV log.
                 writer.writerow([ts, rpm, speed, gear, shift_event_gear])
                 f.flush()
 
             except Exception as e:
+                # If something goes wrong during a loop cycle, store an error sample.
                 sample = {
                     "timestamp": ts,
                     "rpm": None,
@@ -325,14 +381,17 @@ def _logging_loop(filename: str):
                 _append_latest_sample(sample)
                 print(f"{ts} | Logging error: {e}")
 
+            # Small delay so we do not poll too aggressively.
             time.sleep(0.05)
 
     _is_logging = False
 
 
+# Start live drive logging in a background thread.
 def start_drive_logging():
     global _logging_thread, _stop_logging_event, _current_log_file, _is_logging, _latest_samples_buffer
 
+    # Cannot start logging if there is no active OBD connection.
     if _ser is None or not _ser.is_open:
         return {
             "started": False,
@@ -340,6 +399,7 @@ def start_drive_logging():
             "filename": None,
         }
 
+    # Prevent starting a second logging thread while one is already active.
     if _is_logging:
         return {
             "started": False,
@@ -347,11 +407,14 @@ def start_drive_logging():
             "filename": _current_log_file,
         }
 
+    # Reset the in-memory recent samples and clear any previous stop request.
     _latest_samples_buffer = []
     _stop_logging_event.clear()
 
+    # Create a new unique CSV file for this drive.
     filename = DRIVE_LOGS_DIR / f"obd_log_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
 
+    # Start the logging loop in the background.
     _logging_thread = threading.Thread(
         target=_logging_loop,
         args=(str(filename),),
@@ -366,9 +429,11 @@ def start_drive_logging():
     }
 
 
+# Stop the current drive logging thread.
 def stop_drive_logging():
     global _logging_thread, _is_logging
 
+    # If logging is not running, return that information
     if not _is_logging:
         return {
             "stopped": False,
@@ -376,8 +441,10 @@ def stop_drive_logging():
             "filename": _current_log_file,
         }
 
+    # Signal the background thread to stop.
     _stop_logging_event.set()
 
+    # Wait briefly for the thread to finish cleanly.
     if _logging_thread is not None and _logging_thread.is_alive():
         _logging_thread.join(timeout=5)
 
@@ -390,6 +457,7 @@ def stop_drive_logging():
     }
 
 
+# Return the current live drive status for the app.
 def get_drive_status():
     return {
         "is_logging": _is_logging,
@@ -398,15 +466,18 @@ def get_drive_status():
     }
 
 
+# Safely return the latest sample.
 def get_latest_sample():
     with _status_lock:
         return dict(_latest_sample)
 
 
+# Safely return the last few samples.
 def get_latest_samples(limit: int = 20):
     with _status_lock:
         return _latest_samples_buffer[-limit:]
 
 
+# Return the current log file path.
 def get_current_log_file():
     return _current_log_file

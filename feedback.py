@@ -1,3 +1,4 @@
+# This function returns a paragraph describing how sustainable
 def sustainability_feedback(score):
     if score >= 85:
         return (
@@ -12,7 +13,7 @@ def sustainability_feedback(score):
             "could be improved. Better shift timing can help reduce clutch wear, improve "
             "gearbox smoothness and support better fuel efficiency."
         )
-
+    
     return (
         "Less sustainable driving pattern. Frequent early or late shifts may increase wear "
         "on drivetrain components, reduce fuel efficiency and place the engine outside its "
@@ -20,6 +21,7 @@ def sustainability_feedback(score):
     )
 
 
+# This function gives a clutch control rating based on score.
 def rate_clutch_control(score):
     if score >= 85:
         return "Excellent"
@@ -30,6 +32,7 @@ def rate_clutch_control(score):
     return "Needs Attention"
 
 
+# This function gives a gear shifting rating based on score.
 def rate_gear_shifting(score):
     if score >= 85:
         return "Excellent Shifting!"
@@ -40,6 +43,7 @@ def rate_gear_shifting(score):
     return "Gear Shifting Needs Attention"
 
 
+# This function gives a driving smoothness rating based on score.
 def rate_driving_smoothness(score):
     if score >= 85:
         return "Excellent"
@@ -50,6 +54,7 @@ def rate_driving_smoothness(score):
     return "Needs Attention"
 
 
+# This function returns a list of things the driver should focus on improving.
 def get_improvement_focus(score):
     if score >= 85:
         return [
@@ -58,6 +63,7 @@ def get_improvement_focus(score):
             "Keep anticipating road conditions to avoid unnecessary harsh inputs",
         ]
 
+    # Mid-range: some targeted improvements.
     if score >= 65:
         return [
             "Aim to shift closer to the ideal RPM range more consistently",
@@ -65,6 +71,7 @@ def get_improvement_focus(score):
             "Reduce early or delayed shifts to improve fuel efficiency and smoothness",
         ]
 
+    # Lower score: more basic improvement advice.
     return [
         "Practice smoother clutch release when moving off",
         "Avoid holding gears longer than necessary at low to medium speeds",
@@ -72,6 +79,7 @@ def get_improvement_focus(score):
     ]
 
 
+# This function returns a list of positive things the driver did well.
 def get_what_went_well(score):
     if score >= 85:
         return [
@@ -94,6 +102,7 @@ def get_what_went_well(score):
     ]
 
 
+# This function gives the driver a short focus message for the next journey.
 def get_next_drive_focus(score):
     if score >= 85:
         return (
@@ -113,9 +122,13 @@ def get_next_drive_focus(score):
     )
 
 
+# This function builds the final feedback dictionary used by the app.
+# It combines all the smaller feedback functions into one result.
 def build_drive_feedback(score_result, shift_breakdown):
+    # Extract the overall score from the scoring results.
     score = score_result.get("score", 0)
 
+    # Return one complete dictionary of feedback data.
     return {
         "sustainability_impact": sustainability_feedback(score),
         "clutch_control_rating": rate_clutch_control(score),

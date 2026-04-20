@@ -17,22 +17,29 @@ from scorer import calculate_score, build_shift_breakdown
 from feedback import build_drive_feedback
 
 
+# Base folder of the project.
 BASE_DIR = Path(__file__).resolve().parent
+
+# Folder where saved drive logs are stored.
 DRIVE_LOGS_DIR = BASE_DIR / "drive_logs"
 DRIVE_LOGS_DIR.mkdir(exist_ok=True)
 
 
-
+# This function loads all saved CSV logs and prepares summary data
+# so the Performance View page can show comparisons and charts.
 def load_all_performance_data():
+    # Find all CSV files in the drive_logs folder.
     all_files = list(DRIVE_LOGS_DIR.glob("*.csv"))
 
     rows = []
 
+    # Go through each CSV file and try to analyse it.
     for csv_file in sorted(all_files):
         try:
             summary_data = run_analysis_pipeline(csv_file)
             score_result = summary_data["score_result"]
 
+            # Store the important values from each file.
             rows.append({
                 "file_name": csv_file.name,
                 "source": "drive_logs" if csv_file.parent.name == "drive_logs" else "sample_logs",
@@ -49,12 +56,14 @@ def load_all_performance_data():
         except Exception as e:
             print(f"[PERFORMANCE VIEW] Failed to analyse {csv_file.name}: {e}")
 
+    # If no data was found, return an empty DataFrame.
     if not rows:
         return pd.DataFrame()
 
     df = pd.DataFrame(rows)
 
-    # Try to derive timestamp from filename like obd_log_YYYYMMDD_HHMMSS.csv
+    # Try to turn the file name into a datetime
+    # if the file name follows the obd_log_YYYYMMDD_HHMMSS.csv format.
     def extract_datetime(name):
         try:
             base = name.replace("obd_log_", "").replace(".csv", "")
@@ -70,6 +79,7 @@ def load_all_performance_data():
 
 
 
+# Set basic Streamlit page settings.
 st.set_page_config(
     page_title="Manual Mind",
     page_icon="🚗",
@@ -77,6 +87,7 @@ st.set_page_config(
 )
 
 
+# This function injects custom CSS so the app looks more modern/styled.
 def inject_css():
     st.markdown(
         """
@@ -234,6 +245,8 @@ def inject_css():
     )
 
 
+# This function makes sure session state variables exist
+# before the app starts using them.
 def init_state():
     defaults = {
         "summary_data": None,
@@ -247,11 +260,14 @@ def init_state():
             st.session_state[key] = value
 
 
+# Helper function to change page and rerun the app.
 def go_to(page_name: str):
     st.session_state.selected_page = page_name
     st.rerun()
 
 
+# This function runs the full post-drive analysis pipeline
+# for one CSV file.
 def run_analysis_pipeline(csv_file):
     shifts = analyse_drive(csv_file)
     score_result = calculate_score(shifts)
@@ -267,6 +283,7 @@ def run_analysis_pipeline(csv_file):
     }
 
 
+# Home page.
 def render_home():
     st.markdown('<div class="page-title">Drive Sustainability App</div>', unsafe_allow_html=True)
     st.markdown(
@@ -283,7 +300,7 @@ def render_home():
                 <div class="status-pill">Live Vehicle Mode</div>
                 <div class="hero-title">Connect to Your Vehicle</div>
                 <div class="hero-text">
-                    Use your device and OBD adapter to connect to the vehicle, begin a live drive,
+                    Use your device and OBD adapter to connect to the vehicle, begin a live drive
                     and capture RPM, speed, gear changes and shift events in real time
                 </div>
             </div>
@@ -311,6 +328,7 @@ def render_home():
             go_to("History/Demo Mode")
 
 
+# Connect OBD page
 def render_connect_obd():
     st.markdown('<div class="page-title">Connect to Vehicle</div>', unsafe_allow_html=True)
     st.markdown(
@@ -318,6 +336,7 @@ def render_connect_obd():
         unsafe_allow_html=True,
     )
 
+    # Get live connection state from collector.py
     status = get_connection_status()
 
     c1, c2 = st.columns([1, 1])
@@ -329,6 +348,7 @@ def render_connect_obd():
         st.markdown("</div>", unsafe_allow_html=True)
 
     with c2:
+        # Try to connect to the OBD adapter
         if st.button("Connect OBD", use_container_width=True):
             result = connect_obd()
             if result["connected"]:
@@ -337,15 +357,18 @@ def render_connect_obd():
                 st.error(result["message"])
             st.rerun()
 
+        # Disconnect from the OBD adapter
         if st.button("Disconnect OBD", use_container_width=True):
             result = disconnect_obd()
             st.info(result["message"])
             st.rerun()
 
+        # Move to the New Drive page
         if st.button("Go to New Drive", use_container_width=True):
             go_to("New Drive")
 
 
+# New Drive page
 def render_new_drive():
     st.markdown('<div class="page-title">New Drive</div>', unsafe_allow_html=True)
     st.markdown(
@@ -353,6 +376,7 @@ def render_new_drive():
         unsafe_allow_html=True,
     )
 
+    # Read current connection state and drive logging state
     connection = get_connection_status()
     drive_status = get_drive_status()
 
@@ -368,6 +392,7 @@ def render_new_drive():
         new_gear = latest.get("shift_event_gear")
         current_gear = latest.get("gear")
 
+        # Only process this shift event once
         if latest_ts != st.session_state.last_seen_shift_ts:
             direction = "Shift Detected"
 
@@ -392,6 +417,7 @@ def render_new_drive():
                 except Exception:
                     pass
 
+            # Save the shift event into session state so it can be shown live.
             event_entry = {
                 "timestamp": latest_ts,
                 "label": direction,
@@ -418,6 +444,7 @@ def render_new_drive():
     col1, col2 = st.columns(2)
 
     with col1:
+        # Start live drive logging.
         if st.button("BEGIN DRIVE", use_container_width=True):
             result = start_drive_logging()
             if result["started"]:
@@ -429,6 +456,7 @@ def render_new_drive():
             st.rerun()
 
     with col2:
+        # Stop logging, analyse the saved file and move to Drive Summary.
         if st.button("END DRIVE", use_container_width=True):
             result = stop_drive_logging()
             if result["stopped"]:
@@ -444,6 +472,7 @@ def render_new_drive():
 
     st.subheader("Latest Live Sample")
 
+    # Show the latest live telemetry values if available.
     if latest and latest.get("timestamp") is not None:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("RPM", latest.get("rpm"))
@@ -453,6 +482,8 @@ def render_new_drive():
     else:
         st.info("No live sample available yet")
 
+
+# About page
 def render_about():
     st.markdown('<div class="page-title">About This Application</div>', unsafe_allow_html=True)
     st.markdown(
@@ -543,6 +574,7 @@ def render_about():
     )
 
 
+# Demo mode page
 def render_demo_mode():
     st.markdown('<div class="page-title">Demo Mode</div>', unsafe_allow_html=True)
     st.markdown(
@@ -550,6 +582,7 @@ def render_demo_mode():
         unsafe_allow_html=True,
     )
 
+    # Demo mode currently loads CSVs from the drive_logs folder
     sample_files = sorted(DRIVE_LOGS_DIR.glob("*.csv"))
     options = [f.name for f in sample_files]
 
@@ -559,6 +592,7 @@ def render_demo_mode():
 
     selected = st.selectbox("Select a sample drive log", options)
 
+    # Analyse the selected CSV and move to Drive Summary
     if st.button("Run Demo Analysis", use_container_width=True):
         csv_path = DRIVE_LOGS_DIR / selected
         st.session_state.summary_data = run_analysis_pipeline(csv_path)
@@ -568,6 +602,7 @@ def render_demo_mode():
         st.rerun()
 
 
+# Performance View page
 def render_performance_view():
     st.markdown('<div class="page-title">Performance View</div>', unsafe_allow_html=True)
     st.markdown(
@@ -581,15 +616,18 @@ def render_performance_view():
         st.info("No CSV logs found in drive_logs/ or sample_logs/.")
         return
 
+    # Show top summary metrics across all logs
     top = st.columns(4)
     top[0].metric("Total Logs", len(df))
     top[1].metric("Avg Overall Score", round(df["overall_score"].mean(), 1))
     top[2].metric("Avg Shift RPM", round(df["average_shift_rpm"].mean(), 1))
     top[3].metric("Avg Fuel Efficiency", f"{round(df['fuel_efficiency_rate'].mean(), 1)}%")
 
+    # Show a table of all analysed logs
     st.subheader("Performance Table")
     st.dataframe(df, use_container_width=True)
 
+    # Show charts for trends across logs
     st.subheader("Overall Score Trend")
     score_chart = df.set_index("file_name")[["overall_score"]]
     st.line_chart(score_chart, use_container_width=True)
@@ -614,9 +652,12 @@ def render_performance_view():
     total_shift_chart = df.set_index("file_name")[["total_shifts"]]
     st.bar_chart(total_shift_chart, use_container_width=True)
 
+
+# Drive Summary page
 def render_drive_summary():
     st.markdown('<div class="page-title">Drive Summary</div>', unsafe_allow_html=True)
 
+    # Read analysed summary data from session state
     summary_data = st.session_state.get("summary_data")
 
     if not summary_data:
@@ -627,6 +668,7 @@ def render_drive_summary():
     feedback = summary_data["feedback"]
     shift_breakdown = summary_data["shift_breakdown"]
 
+    # Top row of journey metrics
     row1 = st.columns(5)
     row1[0].metric("Average Shift RPM", score_result["average_shift_rpm"])
     row1[1].metric("Overall Score", f"{score_result['score']}%")
@@ -634,6 +676,7 @@ def render_drive_summary():
     row1[3].metric("Fuel Efficiency Rate", f"{score_result['score']}%")
     row1[4].metric("Total Shifts", score_result["total_shifts"])
 
+    # Second row of shift counts
     row2 = st.columns(5)
     row2[0].metric("Upshifts", score_result["upshifts"])
     row2[1].metric("Downshifts", score_result["downshifts"])
@@ -660,6 +703,7 @@ def render_drive_summary():
     st.subheader("Next Drive Focus")
     st.write(feedback["next_drive_focus"])
 
+    # Show full shift-by-shift analysis
     st.subheader("Shift-by-Shift Analysis")
     for shift in shift_breakdown:
         st.markdown(
@@ -671,10 +715,13 @@ def render_drive_summary():
         )
         st.divider()
 
+
+# Main app entry point
 def main():
     init_state()
     inject_css()
 
+    # Sidebar page list
     pages = ["Home", "Connect OBD", "New Drive", "Drive Summary", "Performance View", "About", "History/Demo Mode"]
 
     page = st.sidebar.radio(
@@ -685,6 +732,7 @@ def main():
 
     st.session_state.selected_page = page
 
+    # Route to the selected page
     if page == "Home":
         render_home()
     elif page == "Connect OBD":
@@ -703,5 +751,6 @@ def main():
         render_performance_view()
 
 
+# Run the app when this file is executed directly
 if __name__ == "__main__":
     main()
